@@ -77,7 +77,6 @@ export default function Telegram() {
 
   function remove(r) {
     if (busy.current.has(r.id)) return
-    if (!window.confirm(`Hapus catatan notifikasi "${r.title}" dari riwayat?\n\nPesan yang sudah terkirim di Telegram tidak ikut terhapus.`)) return
     busy.current.add(r.id)
     setAction(r.id, { status: "deleting" })
     deleteNotification(r.id)
