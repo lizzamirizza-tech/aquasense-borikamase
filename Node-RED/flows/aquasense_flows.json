@@ -3514,6 +3514,266 @@
         "wires": []
     },
     {
+        "id": "aqsapi_ntfact_comment",
+        "type": "comment",
+        "z": "aqsapi_tab",
+        "name": "Telegram Notification: Send + Delete (patch-telegram-actions.mjs)",
+        "info": "",
+        "x": 330,
+        "y": 2460,
+        "wires": []
+    },
+    {
+        "id": "aqsapi_ntfact_send_in",
+        "type": "http in",
+        "z": "aqsapi_tab",
+        "name": "POST /api/admin/notifications/:id/send",
+        "url": "/api/admin/notifications/:id/send",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 2530,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_guard"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_guard",
+        "type": "link call",
+        "z": "aqsapi_tab",
+        "name": "auth guard",
+        "links": [
+            "aqsapi_guard_in"
+        ],
+        "linkType": "static",
+        "timeout": "30",
+        "x": 460,
+        "y": 2530,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_load"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_load",
+        "type": "function",
+        "z": "aqsapi_tab",
+        "name": "Notification resend: load",
+        "func": "// POST /api/admin/notifications/:id/send (behind the auth guard), step 1.\n// Validates the id, refuses a second request for the same row while one is\n// still in flight, then loads the stored message from notification_log.\n// Output 1 → MySQL, output 2 → HTTP response.\nfunction reply(m, status, body) {\n    m.statusCode = status;\n    m.headers = { \"Content-Type\": \"application/json; charset=utf-8\", \"Cache-Control\": \"no-store\" };\n    m.payload = body;\n    return m;\n}\n\nconst id = parseInt(msg.req.params.id, 10);\nif (!Number.isInteger(id) || id < 1 || String(id) !== String(msg.req.params.id)) {\n    return [null, reply(msg, 400, { success: false, message: \"ID notifikasi tidak valid.\", code: \"INVALID_ID\" })];\n}\n\nconst locks = global.get(\"aquasenseResendLocks\") || {};\nconst lock = locks[id];\nif (lock && Date.now() < lock.until) {\n    return [null, reply(msg, 409, { success: false, message: \"Notifikasi ini sedang dikirim ulang. Tunggu hasilnya.\", code: \"IN_PROGRESS\" })];\n}\n\nmsg.resendId = id;\nmsg.topic = \"SELECT id, title, message FROM notification_log WHERE id = ? LIMIT 1\";\nmsg.payload = [id];\nreturn [msg, null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 680,
+        "y": 2530,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_db"
+            ],
+            [
+                "aqsapi_ntfact_send_resp"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_db",
+        "type": "mysql",
+        "z": "aqsapi_tab",
+        "mydb": "87f1f7d9fccac740",
+        "name": "MySQL AquaSense",
+        "x": 900,
+        "y": 2530,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_fn"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_fn",
+        "type": "function",
+        "z": "aqsapi_tab",
+        "name": "Notification resend: send",
+        "func": "// POST /api/admin/notifications/:id/send, step 2. Sends the stored message\n// once through a dedicated Telegram sender (same bot, same chat). It does NOT\n// go through \"Notification: retry\" / \"Notification: log result\", so the\n// automatic notification state (dedup, cooldown, retry) is never affected and\n// no row is added to notification_log.\n// The HTTP request waits for Telegram's real answer (\"Notification resend:\n// result\"); without an answer within TIMEOUT_MS it is reported as FAILED.\n// Output 1 → Telegram sender, output 2 → HTTP response.\nconst TIMEOUT_MS = 30000;\nconst LOCK_MS = 120000; // also covers the sender's own reconnect retries\n\nfunction reply(m, status, body) {\n    m.statusCode = status;\n    m.headers = { \"Content-Type\": \"application/json; charset=utf-8\", \"Cache-Control\": \"no-store\" };\n    m.payload = body;\n    return m;\n}\n\nconst id = msg.resendId;\nconst row = Array.isArray(msg.payload) ? msg.payload[0] : null;\nif (!row) {\n    return [null, reply(msg, 404, { success: false, message: \"Notifikasi tidak ditemukan (mungkin sudah dihapus).\", code: \"NOT_FOUND\" })];\n}\nif (!row.message) {\n    return [null, reply(msg, 422, { success: false, message: \"Notifikasi ini tidak memiliki isi pesan untuk dikirim.\", code: \"NO_MESSAGE\" })];\n}\n\nconst locks = global.get(\"aquasenseResendLocks\") || {};\nif (locks[id] && Date.now() < locks[id].until) {\n    return [null, reply(msg, 409, { success: false, message: \"Notifikasi ini sedang dikirim ulang. Tunggu hasilnya.\", code: \"IN_PROGRESS\" })];\n}\nconst token = id + \"-\" + Date.now() + \"-\" + Math.random().toString(36).slice(2, 8);\nlocks[id] = { token: token, until: Date.now() + LOCK_MS, answered: false };\nglobal.set(\"aquasenseResendLocks\", locks);\n\nmsg.resend = { id: id, token: token };\nmsg.payload = {\n    chatId: \"YOUR_TELEGRAM_CHAT_ID\",\n    type: \"message\",\n    content: \"🔁 KIRIM ULANG NOTIFIKASI\\n\\n\" + row.message,\n};\n\nsetTimeout(function () {\n    const l = (global.get(\"aquasenseResendLocks\") || {})[id];\n    if (!l || l.token !== token || l.answered) return;\n    l.answered = true; // a late result only releases the lock\n    global.set(\"aquasenseResendLocks\", Object.assign(global.get(\"aquasenseResendLocks\") || {}, { [id]: l }));\n    node.status({ fill: \"red\", shape: \"ring\", text: \"#\" + id + \" FAILED (timeout)\" });\n    // new msg: the original object may still be queued in the sender\n    node.send([null, reply({ req: msg.req, res: msg.res }, 200, { success: true, data: {\n        id: id,\n        delivery_status: \"FAILED\",\n        error: \"Tidak ada jawaban dari Telegram dalam \" + TIMEOUT_MS / 1000 + \" detik (koneksi bermasalah).\",\n        sent_at: null,\n    } })]);\n}, TIMEOUT_MS);\n\nnode.status({ fill: \"blue\", shape: \"dot\", text: \"#\" + id + \" sending\" });\nreturn [msg, null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1120,
+        "y": 2530,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_tg"
+            ],
+            [
+                "aqsapi_ntfact_send_resp"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_tg",
+        "type": "telegram sender",
+        "z": "aqsapi_tab",
+        "name": "Telegram AquaSense (kirim ulang)",
+        "bot": "d784552bf9041c4e",
+        "haserroroutput": true,
+        "outputs": 2,
+        "x": 680,
+        "y": 2590,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_result"
+            ],
+            [
+                "aqsapi_ntfact_send_result"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_result",
+        "type": "function",
+        "z": "aqsapi_tab",
+        "name": "Notification resend: result",
+        "func": "// POST /api/admin/notifications/:id/send, step 3. Both outputs of the resend\n// sender are wired here; msg.error is set on the error output. Answers the\n// waiting HTTP request with the real result (SENT / FAILED) and releases the\n// per-notification lock. The bot token is stripped from error texts.\nfunction reply(m, status, body) {\n    m.statusCode = status;\n    m.headers = { \"Content-Type\": \"application/json; charset=utf-8\", \"Cache-Control\": \"no-store\" };\n    m.payload = body;\n    return m;\n}\n\nconst r = msg.resend;\nif (!r) return null;\n\nconst locks = global.get(\"aquasenseResendLocks\") || {};\nconst lock = locks[r.id];\nconst alreadyAnswered = !lock || lock.token !== r.token || lock.answered;\nif (lock && lock.token === r.token) {\n    delete locks[r.id];\n    global.set(\"aquasenseResendLocks\", locks);\n}\n\nconst failed = !!msg.error;\nlet error = null;\nif (failed) {\n    const lines = String(msg.error).split(/\\r?\\n/);\n    error = String(lines[1] || lines[0] || \"\").replace(/bot\\d+:[A-Za-z0-9_-]+/g, \"bot<redacted>\").slice(0, 250);\n}\nnode.status({ fill: failed ? \"red\" : \"green\", shape: \"dot\", text: \"#\" + r.id + \" \" + (failed ? \"FAILED\" : \"SENT\") + (alreadyAnswered ? \" (after timeout)\" : \"\") });\nif (alreadyAnswered) return null; // the request was already answered by the timeout\n\ndelete msg.error;\nreturn reply(msg, 200, { success: true, data: {\n    id: r.id,\n    delivery_status: failed ? \"FAILED\" : \"SENT\",\n    error: error,\n    sent_at: failed ? null : new Date().toISOString(),\n} });\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 940,
+        "y": 2590,
+        "wires": [
+            [
+                "aqsapi_ntfact_send_resp"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_send_resp",
+        "type": "http response",
+        "z": "aqsapi_tab",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 1160,
+        "y": 2590,
+        "wires": []
+    },
+    {
+        "id": "aqsapi_ntfact_del_in",
+        "type": "http in",
+        "z": "aqsapi_tab",
+        "name": "DELETE /api/admin/notifications/:id",
+        "url": "/api/admin/notifications/:id",
+        "method": "delete",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 2660,
+        "wires": [
+            [
+                "aqsapi_ntfact_del_guard"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_del_guard",
+        "type": "link call",
+        "z": "aqsapi_tab",
+        "name": "auth guard",
+        "links": [
+            "aqsapi_guard_in"
+        ],
+        "linkType": "static",
+        "timeout": "30",
+        "x": 460,
+        "y": 2660,
+        "wires": [
+            [
+                "aqsapi_ntfact_del_fn"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_del_fn",
+        "type": "function",
+        "z": "aqsapi_tab",
+        "name": "Notification: delete",
+        "func": "// DELETE /api/admin/notifications/:id (behind the auth guard), step 1.\n// Removes one row from notification_log only. Messages already delivered to\n// the Telegram chat are not touched (no Telegram API call is made).\n// Output 1 → MySQL, output 2 → HTTP response.\nfunction reply(m, status, body) {\n    m.statusCode = status;\n    m.headers = { \"Content-Type\": \"application/json; charset=utf-8\", \"Cache-Control\": \"no-store\" };\n    m.payload = body;\n    return m;\n}\n\nconst id = parseInt(msg.req.params.id, 10);\nif (!Number.isInteger(id) || id < 1 || String(id) !== String(msg.req.params.id)) {\n    return [null, reply(msg, 400, { success: false, message: \"ID notifikasi tidak valid.\", code: \"INVALID_ID\" })];\n}\n\nconst lock = (global.get(\"aquasenseResendLocks\") || {})[id];\nif (lock && Date.now() < lock.until) {\n    return [null, reply(msg, 409, { success: false, message: \"Notifikasi ini sedang dikirim ulang. Hapus setelah pengiriman selesai.\", code: \"IN_PROGRESS\" })];\n}\n\nmsg.deleteId = id;\nmsg.topic = \"DELETE FROM notification_log WHERE id = ?\";\nmsg.payload = [id];\nreturn [msg, null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 680,
+        "y": 2660,
+        "wires": [
+            [
+                "aqsapi_ntfact_del_db"
+            ],
+            [
+                "aqsapi_ntfact_del_resp"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_del_db",
+        "type": "mysql",
+        "z": "aqsapi_tab",
+        "mydb": "87f1f7d9fccac740",
+        "name": "MySQL AquaSense",
+        "x": 900,
+        "y": 2660,
+        "wires": [
+            [
+                "aqsapi_ntfact_del_r"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_del_r",
+        "type": "function",
+        "z": "aqsapi_tab",
+        "name": "Notification: delete respond",
+        "func": "// DELETE /api/admin/notifications/:id, step 2: report whether a row was removed.\nfunction reply(m, status, body) {\n    m.statusCode = status;\n    m.headers = { \"Content-Type\": \"application/json; charset=utf-8\", \"Cache-Control\": \"no-store\" };\n    m.payload = body;\n    return m;\n}\n\nconst affected = msg.payload && typeof msg.payload.affectedRows === \"number\" ? msg.payload.affectedRows : 0;\nif (!affected) {\n    return reply(msg, 404, { success: false, message: \"Notifikasi tidak ditemukan (mungkin sudah dihapus).\", code: \"NOT_FOUND\" });\n}\nreturn reply(msg, 200, { success: true, data: { id: msg.deleteId, deleted: true } });\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1120,
+        "y": 2660,
+        "wires": [
+            [
+                "aqsapi_ntfact_del_resp"
+            ]
+        ]
+    },
+    {
+        "id": "aqsapi_ntfact_del_resp",
+        "type": "http response",
+        "z": "aqsapi_tab",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 1340,
+        "y": 2660,
+        "wires": []
+    },
+    {
         "id": "19644d2ddafad0bd",
         "type": "global-config",
         "env": [],
