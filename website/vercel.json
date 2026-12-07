@@ -5,7 +5,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://them-projects-humanity-stating.trycloudflare.com/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://api.aquasensee.my.id/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
