@@ -6,7 +6,7 @@
 export const PARAMETER_UNIT = { ph: "pH", tds: "ppm", turbidity: "NTU" }
 
 export const SENSOR_ACCURACY = [
-  { key: "ph", label: "pH", unit: "pH", accuracy: "99.22%", mae: "0.046", rmse: "0.049" },
-  { key: "tds", label: "TDS", unit: "ppm", accuracy: "98.77%", mae: "2.667", rmse: "3.109" },
-  { key: "turbidity", label: "Turbidity", unit: "NTU", accuracy: "96.97%", mae: "0.167", rmse: "0.245" },
+  { key: "ph", label: "pH", unit: "pH", accuracy: "98.39%", mae: "0.104", rmse: "0.123" },
+  { key: "tds", label: "TDS", unit: "ppm", accuracy: "97.06%", mae: "6.133", rmse: "6.890" },
+  { key: "turbidity", label: "Turbidity", unit: "NTU", accuracy: "94.73%", mae: "0.618", rmse: "1.175" },
 ]
