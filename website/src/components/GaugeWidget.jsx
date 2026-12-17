@@ -59,11 +59,15 @@ export function zonesFor(parameter, rule) {
   const { min, max } = parameter.gauge
   if (!rule) return []
   if (rule.goodMin !== undefined) {
+    const warnMin = rule.warningMin ?? rule.goodMin
+    const warnMax = rule.warningMax ?? rule.goodMax
     return [
-      { from: min, to: rule.goodMin, tone: "danger" },
+      { from: min, to: warnMin, tone: "danger" },
+      { from: warnMin, to: rule.goodMin, tone: "warning" },
       { from: rule.goodMin, to: rule.goodMax, tone: "good" },
-      { from: rule.goodMax, to: max, tone: "danger" },
-    ]
+      { from: rule.goodMax, to: warnMax, tone: "warning" },
+      { from: warnMax, to: max, tone: "danger" },
+    ].filter((z) => z.to > z.from)
   }
   return [
     { from: min, to: Math.min(rule.goodBelow, max), tone: "good" },

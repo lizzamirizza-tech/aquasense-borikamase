@@ -25,10 +25,13 @@ export function isOkStatus(status) {
 }
 
 // "normal" | "warning" | "danger" for one value against a threshold rule.
-// pH has no warning band: outside goodMin–goodMax is danger.
+// pH: goodMin–goodMax is normal, warningMin–warningMax is warning, outside is danger.
 function rateValue(value, rule) {
   if (typeof value !== "number" || !Number.isFinite(value)) return null
-  if (rule.goodMin !== undefined) return value >= rule.goodMin && value <= rule.goodMax ? "normal" : "danger"
+  if (rule.goodMin !== undefined) {
+    if (value >= rule.goodMin && value <= rule.goodMax) return "normal"
+    return value >= (rule.warningMin ?? rule.goodMin) && value <= (rule.warningMax ?? rule.goodMax) ? "warning" : "danger"
+  }
   if (value < rule.goodBelow) return "normal"
   return value < rule.warningBelow ? "warning" : "danger"
 }
